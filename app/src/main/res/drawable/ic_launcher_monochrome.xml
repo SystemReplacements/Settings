@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- White symbol for the adaptive icon; the background is the app color (values/sr_color.xml). Settings: a gear. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.72" android:scaleY="0.72" android:pivotX="54" android:pivotY="54">
+        <path android:fillColor="#FFFFFF" android:pathData="M80,47l8,2 0,10 -8,2 -3,7 5,6 -8,8 -6,-5 -7,3 -2,8 -10,0 -2,-8 -7,-3 -6,5 -8,-8 5,-6 -3,-7 -8,-2 0,-10 8,-2 3,-7 -5,-6 8,-8 6,5 7,-3 2,-8 10,0 2,8 7,3 6,-5 8,8 -5,6z" />
+        <path android:fillColor="@color/sr_seed" android:pathData="M54,43 a11,11 0,1 0,0.01 0z" />
+    </group>
+</vector>

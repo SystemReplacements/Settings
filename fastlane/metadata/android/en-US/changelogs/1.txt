@@ -1,0 +1,2 @@
+1.0.0 · 31 Dec 2026
+• First release: your phone's settings and every app in one place (App manager is now part of it)
