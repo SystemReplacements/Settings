@@ -136,7 +136,11 @@ object Shell {
             val nl = raw.indexOf('\n')
             ShellResult(raw.substring(0, if (nl < 0) raw.length else nl).trim().toIntOrNull() ?: -1,
                 if (nl < 0) "" else raw.substring(nl + 1).trim())
-        }.getOrElse { ShellResult(-1, it.message ?: it.toString()) }
+        }.getOrElse {
+            // A cancelled caller stops here instead of carrying on with a made-up failure.
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            ShellResult(-1, it.message ?: it.toString())
+        }
     }
 
     /** Output of [command], or null when it failed. */

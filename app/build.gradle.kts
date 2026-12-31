@@ -11,8 +11,8 @@ android {
         applicationId = "org.sysreplace.settings"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
         // Only our languages: drops the 80+ translations that the libraries bring along.
         resourceConfigurations += listOf("en", "pl")
     }
@@ -63,5 +63,4 @@ dependencies {
     implementation(project(":common"))
     implementation(project(":shizuku"))
     implementation(libs.androidx.lifecycle.runtime)
-    implementation(libs.androidx.lifecycle.runtime.compose)
 }

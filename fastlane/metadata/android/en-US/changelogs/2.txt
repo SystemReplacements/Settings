@@ -1,0 +1,6 @@
+1.0.1 · 31 Dec 2026
+• Uninstalling an app with Shizuku now removes it only for you, not from your work profile or other users
+• App size on an app's page is correct for every app and no longer slows the page down
+• Faster: the app list is only read again when apps changed, and the removal advice list loads only when needed
+• Changing the app language no longer leaves a blank settings page
+• Shizuku commands can no longer hang forever

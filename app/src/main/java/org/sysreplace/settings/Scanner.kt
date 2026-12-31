@@ -142,6 +142,12 @@ class Scanner(private val ctx: Context) {
     /** Path of the app's main APK, for exporting. */
     fun apkPath(pkg: String): String? = runCatching { pm.getApplicationInfo(pkg, 0).sourceDir }.getOrNull()
 
+    /** The app's own APK files (base + splits). Not its folder: some apps share one (framework-res, overlays). */
+    fun apkSize(pkg: String): Long? = runCatching {
+        val ai = pm.getApplicationInfo(pkg, 0)
+        java.io.File(ai.sourceDir).length() + ai.splitSourceDirs.orEmpty().sumOf { java.io.File(it).length() }
+    }.getOrNull()
+
     fun details(pkg: String): AppDetails? = runCatching {
         val f = PackageManager.GET_PERMISSIONS or PackageManager.MATCH_UNINSTALLED_PACKAGES or PackageManager.MATCH_DISABLED_COMPONENTS
         val p = if (Build.VERSION.SDK_INT >= 33) pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(f.toLong()))

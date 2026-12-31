@@ -25,6 +25,8 @@ object Debloat {
     var data by mutableStateOf<Map<String, DebloatInfo>>(emptyMap())
         private set
 
+    // Synchronized: a second caller waits for the first read instead of parsing the file again.
+    @Synchronized
     fun load(ctx: Context) {
         if (data.isNotEmpty()) return
         val map = HashMap<String, DebloatInfo>(6000)

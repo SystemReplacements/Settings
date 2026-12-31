@@ -145,8 +145,12 @@ private val BLUE = Color(0xFF1976D2)
 
 private fun sevColor(s: Severity?) = when (s) { Severity.High -> RED; Severity.Medium -> AMBER; Severity.Low -> BLUE; null -> GREEN }
 
+/** Set when the user is sent to another screen (App info, Android's uninstall prompt...): things may change there
+ *  that the package change counter doesn't see, so the app list is read again on return. */
+private var wentOutside = false
+
 private fun open(ctx: Context, vararg intents: Intent) {
-    for (i in intents) if (runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+    for (i in intents) if (runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) { wentOutside = true; return }
 }
 
 private fun appSettings(ctx: Context, pkg: String) = open(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
@@ -202,14 +206,14 @@ private fun AppInfo.matches(f: Filter) = when (f) {
 // --------------------------------------------------------------------------------------- actions (Shizuku)
 
 /**
- * Uninstalls [pkg]. With Shizuku: silently; system apps are removed for this user only (they can be restored).
- * Without Shizuku: Android's own uninstall prompt for normal apps; system apps can't be removed.
+ * Uninstalls [pkg]. With Shizuku: silently, and always for this user only (a plain `pm uninstall` would also remove
+ * it from work profiles and other users); system apps can be restored. Without Shizuku: Android's own uninstall
+ * prompt for normal apps; system apps can't be removed.
  */
 private suspend fun uninstall(ctx: Context, pkg: String, system: Boolean): Boolean {
     if (Shell.ready) {
         val keep = if (system && SRSettings.bool("am_keep_data", true)) "-k " else ""
-        val cmd = if (system) "pm uninstall $keep--user ${Shell.userId} ${Shell.q(pkg)}" else "pm uninstall ${Shell.q(pkg)}"
-        return Shell.run(cmd).ok
+        return Shell.run("pm uninstall $keep--user ${Shell.userId} ${Shell.q(pkg)}").ok
     }
     if (system) return false
     withContext(Dispatchers.Main) { open(ctx, Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg"))) }
@@ -243,21 +247,31 @@ private fun SettingsApp(scanner: Scanner) {
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(Filter.User) }
     var tagFilter by rememberSaveable { mutableStateOf<Removal?>(null) }
-    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { Debloat.load(ctx) } }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var ask by remember { mutableStateOf<Ask?>(null) }
     var working by remember { mutableStateOf<String?>(null) }
     val shell by Shell.state.collectAsState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    // Rescan whenever the user comes back (e.g. after uninstalling, or changing something in Settings).
+    /** Package change counter at the last scan (see PackageManager.getChangedPackages). */
+    var seq by remember { mutableIntStateOf(0) }
     val page = stack.lastOrNull()
     BackHandler(page == null && home.isNotEmpty()) { home = "" }
     val needApps = page.needsApps()
+    // The ~900 KB debloat list is only read once a page that shows it opens.
+    LaunchedEffect(needApps) { if (needApps) withContext(Dispatchers.IO) { Debloat.load(ctx) } }
+    // Scanning every app is slow, so coming back rescans only when an app was installed, updated or removed
+    // meanwhile, or the user went to another screen from here (e.g. App info). Actions here reset apps themselves.
     LaunchedEffect(refresh, needApps) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             Shell.refresh()
             resumed++
-            if (needApps) apps = withContext(Dispatchers.Default) { scanner.scanApps() }
+            if (!needApps) return@repeatOnLifecycle
+            val changed = withContext(Dispatchers.Default) { ctx.packageManager.getChangedPackages(seq) }
+            if (apps == null || changed != null || wentOutside) {
+                wentOutside = false
+                changed?.let { seq = it.sequenceNumber }
+                apps = withContext(Dispatchers.Default) { scanner.scanApps() }
+            }
         }
     }
     BackHandler(stack.isNotEmpty() || selected.isNotEmpty()) {
@@ -698,10 +712,10 @@ private fun AppPage(scanner: Scanner, pkg: String, apps: List<AppInfo>, ask: (As
         }
         header("Details")
         item {
-            val size = remember(pkg, version) { scanner.apkPath(pkg)?.let { File(it).parentFile?.walk()?.filter { f -> f.isFile && f.name.endsWith(".apk") }?.sumOf { f -> f.length() } } }
+            val size by produceState<Long?>(null, pkg, version) { value = withContext(Dispatchers.IO) { scanner.apkSize(pkg) } }
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Fact("Version", details.version)
-                if (size != null && size > 0) Fact("App size", Formatter.formatShortFileSize(ctx, size))
+                size?.takeIf { it > 0 }?.let { Fact("App size", Formatter.formatShortFileSize(ctx, it)) }
                 Fact("Installed from", details.installer)
                 Fact("Installed", date(ctx, details.installed))
                 Fact("Last updated", date(ctx, details.updated))
