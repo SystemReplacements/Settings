@@ -1,0 +1,3 @@
+1.0.3 · 1 Jan 2027
+Uninstalling with Shizuku now goes straight through Android's package installer, the way Canta does it, so it works on phones where the command didn't (like HyperOS). The old way is still tried if that fails.
+Settings: About and Help & info are now one section, Help and info. The Donate link is gone.

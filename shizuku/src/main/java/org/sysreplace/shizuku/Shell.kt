@@ -143,6 +143,24 @@ object Shell {
         }
     }
 
+    /**
+     * Uninstalls [pkg] for [userId] through the package installer (not the `pm` command). [system]: a system app,
+     * removed for this user only and restorable; [keepData]: its data stays, so a restore brings it back as it was.
+     * Code 0 means the installer said it worked; otherwise the output is the installer's reason.
+     */
+    suspend fun uninstall(pkg: String, userId: Int, system: Boolean, keepData: Boolean): ShellResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val flags = (if (system) 0x4 else 0) or (if (keepData) 0x1 else 0) // DELETE_SYSTEM_APP, DELETE_KEEP_DATA
+            val raw = bind().uninstall(pkg, userId, flags)
+            val nl = raw.indexOf('\n')
+            ShellResult(raw.substring(0, if (nl < 0) raw.length else nl).trim().toIntOrNull() ?: -1,
+                if (nl < 0) "" else raw.substring(nl + 1).trim())
+        }.getOrElse {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            ShellResult(-1, it.message ?: it.toString())
+        }
+    }
+
     /** Output of [command], or null when it failed. */
     suspend fun out(command: String): String? = run(command).takeIf { it.code == 0 }?.output
 

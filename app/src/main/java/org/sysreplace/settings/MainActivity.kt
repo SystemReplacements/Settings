@@ -213,7 +213,7 @@ private fun installedHere(ctx: Context, pkg: String): Boolean =
 private data class Removed(val ok: Boolean, val reason: String? = null)
 
 /**
- * Uninstalls [pkg]. With Shizuku: silently, for this user first (a plain `pm uninstall` would also remove it from
+ * Uninstalls [pkg]. With Shizuku: silently through the package installer (as Canta does), then the pm command forms, for this user first (a plain `pm uninstall` would also remove it from
  * work profiles and other users); system apps can be restored. Some phones (HyperOS, One UI) refuse one form of the
  * command, or print warnings even when it worked, so the result is whether the app is really gone, and other forms
  * are tried before giving up. Without Shizuku: Android's own uninstall prompt for normal apps; system apps can't be
@@ -232,7 +232,11 @@ private suspend fun uninstall(ctx: Context, pkg: String, system: Boolean): Remov
             // A normal app the dialog said would be deleted: for all users, as a last try.
             if (!system) add("pm uninstall $q")
         }
-        var reason: String? = null
+        // First the way Canta does it: straight through the package installer, which works on phones that refuse
+        // the pm command. The commands stay as a fallback.
+        val direct = Shell.uninstall(pkg, u, system, keep)
+        if (!installedHere(ctx, pkg)) return Removed(true)
+        var reason: String? = direct.output.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }?.take(120)
         for (cmd in tries) {
             val r = Shell.run(cmd)
             if (!installedHere(ctx, pkg)) return Removed(true)
