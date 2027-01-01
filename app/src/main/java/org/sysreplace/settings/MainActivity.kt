@@ -205,19 +205,45 @@ private fun AppInfo.matches(f: Filter) = when (f) {
 
 // --------------------------------------------------------------------------------------- actions (Shizuku)
 
+/** Whether [pkg] is still installed for this user (apps removed for this user only don't count). */
+private fun installedHere(ctx: Context, pkg: String): Boolean =
+    runCatching { ctx.packageManager.getApplicationInfo(pkg, 0); true }.getOrDefault(false)
+
+/** What an uninstall came to: [reason] is why it failed, when the system said. */
+private data class Removed(val ok: Boolean, val reason: String? = null)
+
 /**
- * Uninstalls [pkg]. With Shizuku: silently, and always for this user only (a plain `pm uninstall` would also remove
- * it from work profiles and other users); system apps can be restored. Without Shizuku: Android's own uninstall
- * prompt for normal apps; system apps can't be removed.
+ * Uninstalls [pkg]. With Shizuku: silently, for this user first (a plain `pm uninstall` would also remove it from
+ * work profiles and other users); system apps can be restored. Some phones (HyperOS, One UI) refuse one form of the
+ * command, or print warnings even when it worked, so the result is whether the app is really gone, and other forms
+ * are tried before giving up. Without Shizuku: Android's own uninstall prompt for normal apps; system apps can't be
+ * removed.
  */
-private suspend fun uninstall(ctx: Context, pkg: String, system: Boolean): Boolean {
+private suspend fun uninstall(ctx: Context, pkg: String, system: Boolean): Removed {
     if (Shell.ready) {
-        val keep = if (system && SRSettings.bool("am_keep_data", true)) "-k " else ""
-        return Shell.run("pm uninstall $keep--user ${Shell.userId} ${Shell.q(pkg)}").ok
+        val q = Shell.q(pkg)
+        val u = Shell.userId
+        val keep = system && SRSettings.bool("am_keep_data", true)
+        val tries = buildList {
+            if (keep) add("pm uninstall -k --user $u $q")
+            add("pm uninstall --user $u $q")
+            if (keep) add("cmd package uninstall -k --user $u $q")
+            add("cmd package uninstall --user $u $q")
+            // A normal app the dialog said would be deleted: for all users, as a last try.
+            if (!system) add("pm uninstall $q")
+        }
+        var reason: String? = null
+        for (cmd in tries) {
+            val r = Shell.run(cmd)
+            if (!installedHere(ctx, pkg)) return Removed(true)
+            if (reason == null) reason = r.output.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+                ?.removePrefix("Failure")?.trim()?.removeSurrounding("[", "]")?.take(120)
+        }
+        return Removed(false, reason)
     }
-    if (system) return false
+    if (system) return Removed(false)
     withContext(Dispatchers.Main) { open(ctx, Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg"))) }
-    return true
+    return Removed(true)
 }
 
 private suspend fun restore(pkg: String) = Shell.run("cmd package install-existing --user ${Shell.userId} ${Shell.q(pkg)}").ok
@@ -226,7 +252,7 @@ private suspend fun setEnabled(pkg: String, on: Boolean) =
 private suspend fun forceStop(pkg: String) = Shell.run("am force-stop ${Shell.q(pkg)}").ok
 private suspend fun clearData(pkg: String) = Shell.run("pm clear --user ${Shell.userId} ${Shell.q(pkg)}").ok
 
-private fun toast(ctx: Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+private fun toast(ctx: Context, msg: String) = Toast.makeText(ctx, msg, if (msg.length > 40) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
 
 /** What a confirmation dialog is asking about. */
 private data class Ask(val title: String, val text: String, val button: String, val run: suspend () -> Unit)
@@ -311,20 +337,25 @@ private fun SettingsApp(scanner: Scanner) {
     val chosen = all.filter { it.packageName in selected }
 
     /** Runs [action] on every selected app, then reports and rescans. */
-    fun batch(verb: String, action: suspend (AppInfo) -> Boolean) {
+    /** Like batch, and says why the first one that failed didn't work, when the system said. */
+    fun batchWhy(verb: String, action: suspend (AppInfo) -> Removed) {
         val list = chosen
         selected = emptySet()
         scope.launch {
             var ok = 0
+            var why: String? = null
             list.forEachIndexed { i, a ->
                 working = "$verb ${i + 1} of ${list.size}: ${a.label}"
-                if (action(a)) ok++
+                val r = action(a)
+                if (r.ok) ok++ else if (why == null) why = r.reason?.let { "${a.label}: $it" }
             }
             working = null
-            toast(ctx, if (ok == list.size) "$verb: done" else "$verb: $ok of ${list.size} worked")
+            toast(ctx, (if (ok == list.size) "$verb: done" else "$verb: $ok of ${list.size} worked") + (why?.let { " ($it)" } ?: ""))
             apps = null; refresh++
         }
     }
+
+    fun batch(verb: String, action: suspend (AppInfo) -> Boolean) = batchWhy(verb) { Removed(action(it)) }
 
     ask?.let { a ->
         AlertDialog(
@@ -377,7 +408,7 @@ private fun SettingsApp(scanner: Scanner) {
                                 (if (!ready) "\n\nWithout Shizuku Android asks for each app, and system apps can't be removed." else "") +
                                 (if (risky.isNotEmpty()) "\n\nRisky to remove (Expert or Unsafe): " + risky.joinToString(", ") { it.label } else ""),
                             "Uninstall",
-                        ) { batch("Uninstall") { uninstall(ctx, it.packageName, it.isSystem) } }
+                        ) { batchWhy("Uninstall") { uninstall(ctx, it.packageName, it.isSystem) } }
                     }
                 }
             }
@@ -666,8 +697,8 @@ private fun AppPage(scanner: Scanner, pkg: String, apps: List<AppInfo>, ask: (As
                             (if (details.isSystem) "System apps are removed for you only and can be restored from \"Removed\" in the app list."
                             else "The app and its data are deleted.") +
                                 (if (details.isSystem && (r == Removal.Unsafe || r == Removal.Expert)) "\n\n${r.title}: ${r.advice}" else ""), "Uninstall") {
-                            val ok = uninstall(ctx, pkg, details.isSystem)
-                            if (ready) toast(ctx, if (ok) "Uninstalled" else "Couldn't uninstall"); after()
+                            val r = uninstall(ctx, pkg, details.isSystem)
+                            if (ready) toast(ctx, if (r.ok) "Uninstalled" else "Couldn't uninstall" + (r.reason?.let { ": $it" } ?: "")); after()
                         })
                     }) { Text("Uninstall", color = RED) }
                 }

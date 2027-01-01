@@ -1,0 +1,2 @@
+1.0.2 · 1 Jan 2027
+Uninstalling with Shizuku works on phones that refuse one form of the command (like HyperOS): it checks whether the app is really gone, tries other ways before giving up, and says why when it can't.
